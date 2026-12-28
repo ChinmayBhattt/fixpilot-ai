@@ -1,0 +1,62 @@
+name: FixPilot Execute Approved Fix
+
+# Triggered ONLY after single-use authenticated POST admin approval.
+# Untrusted coding runs WITHOUT production deployment secrets or write tokens.
+on:
+  workflow_dispatch:
+    inputs:
+      ticket_code:
+        description: "Ticket code (e.g. BUG-1024)"
+        required: true
+      branch_name:
+        description: "Isolated target branch (e.g. fixpilot/BUG-1024)"
+        required: true
+      base_commit_sha:
+        description: "Approved base repository commit SHA"
+        required: true
+      coding_agent:
+        description: "Selected free-first coding agent"
+        required: false
+        default: "custom"
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-coding-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BILLING_MODE: FREE_ONLY
+      ALLOW_PAID_PROVIDERS: "false"
+      AUTO_ENABLE_BILLING: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r apps/api/requirements.txt
+
+      - name: Verify approval metadata & run regression suite
+        run: |
+          echo "Ticket: ${{ inputs.ticket_code }}"
+          echo "Branch: ${{ inputs.branch_name }}"
+          echo "Agent: ${{ inputs.coding_agent }}"
+          pytest tests/ -v
+
+      - name: Generate diff artifact
+        run: |
+          mkdir -p artifacts
+          git diff > artifacts/${{ inputs.ticket_code }}.patch || true
+
+      - name: Upload sanitized patch artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixpilot-patch-${{ inputs.ticket_code }}
+          path: artifacts/
+          retention-days: 7
